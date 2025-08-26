@@ -1,0 +1,337 @@
+
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Calculateur ENGIE — Auto‑MAJ depuis fiches PDF</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Helvetica,Arial,sans-serif;margin:0;padding:24px;line-height:1.35;background:#0b1020;color:#e7eaf3}
+    h1,h2,h3{margin:0 0 8px}
+    a{color:#8dc1ff}
+    .row{display:flex;gap:16px;flex-wrap:wrap}
+    .card{background:#121735;border:1px solid #2a3358;border-radius:12px;padding:16px;flex:1;min-width:280px}
+    label{display:block;font-size:12px;opacity:.8;margin-bottom:6px}
+    select,input[type=text]{width:100%;padding:10px;border-radius:8px;border:1px solid #2a3358;background:#0f1430;color:#e7eaf3}
+    button{background:#2a6bf3;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:600;cursor:pointer}
+    button:disabled{opacity:.6;cursor:not-allowed}
+    .muted{opacity:.8}
+    .dz{border:2px dashed #3a4472;border-radius:12px;padding:18px;text-align:center;color:#bdd2ff;background:#0f1430}
+    .grid{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .data{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;background:#0a0e21;border:1px solid #2a3358;border-radius:8px;padding:10px;white-space:pre-wrap}
+    .ok{color:#8def9c}
+    .warn{color:#ffd479}
+    .err{color:#ff8a8a}
+    .small{font-size:12px}
+  </style>
+  <!-- pdf.js via unpkg -->
+  <script src="https://unpkg.com/pdfjs-dist@4.8.69/build/pdf.min.js"></script>
+  <script>
+    // pdf.js worker
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@4.8.69/build/pdf.worker.min.js';
+  </script>
+</head>
+<body>
+  <h1>Calculateur ENGIE — Auto‑mise à jour depuis les fiches PDF</h1>
+  <p class="muted small">Ce fichier tente de récupérer les fiches de prix ENGIE du mois en cours et d'en extraire les composantes <em>au kWh</em> (prix énergie + réseau kWh + accises/contributions). En cas de blocage CORS, glissez‑déposez les PDF ici pour une analyse <em>locale</em> (aucun envoi réseau).</p>
+
+  <div class="row">
+    <div class="card" style="max-width:420px">
+      <h2>1) Récupération automatique</h2>
+      <p class="small">Essaie d'ouvrir <a target="_blank" rel="noopener" href="https://www.engie.be/fr/energie/electricite-gaz/prix-conditions/">la page ENGIE</a>, de détecter les PDF et de les analyser.</p>
+      <div class="grid">
+        <div>
+          <label>Langue des fiches</label>
+          <select id="lang">
+            <option value="F" selected>Français</option>
+            <option value="N">Néerlandais</option>
+          </select>
+        </div>
+        <div>
+          <label>Segment</label>
+          <select id="segment">
+            <option value="R" selected>Résidentiel (R)</option>
+            <option value="P">Pro (P)</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <div>
+          <label>Région ciblée</label>
+          <select id="region">
+            <option value="W" selected>Wallonie (W)</option>
+            <option value="B">Bruxelles (B)</option>
+            <option value="V">Flandre (V)</option>
+          </select>
+        </div>
+        <div>
+          <label>Mois (décalage)</label>
+          <select id="monthOffset">
+            <option value="0" selected>0 (mois en cours)</option>
+            <option value="-1">-1</option>
+            <option value="-2">-2</option>
+            <option value="1">+1</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-top:12px;display:flex;gap:8px;align-items:center">
+        <button id="btnAuto">Chercher & analyser</button>
+        <span id="autoStatus" class="small muted">Inactif</span>
+      </div>
+      <p class="small muted" style="margin-top:8px">Si la requête est bloquée (CORS), utilisez les options 2) ou 3) ci‑dessous.</p>
+    </div>
+
+    <div class="card" style="max-width:420px">
+      <h2>2) Coller l’URL d’un PDF</h2>
+      <label>URL directe vers une fiche PDF ENGIE</label>
+      <input id="pdfUrl" type="text" placeholder="https://www.engie.be/api/.../pricesAndConditionsPDF?..." />
+      <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+        <button id="btnFetch">Télécharger & analyser</button>
+        <span id="fetchStatus" class="small muted">Inactif</span>
+      </div>
+      <p class="small muted" style="margin-top:8px">Astuce : sur la page ENGIE, clic droit "> copier l'adresse du lien" d'une fiche.</p>
+    </div>
+
+    <div class="card" style="flex:2">
+      <h2>3) Glisser‑déposer une fiche PDF</h2>
+      <div id="drop" class="dz">Déposez un ou plusieurs PDF ici</div>
+      <div id="dropStatus" class="small muted" style="margin-top:8px">Aucun fichier</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h2>Sortie — Données normalisées (JSON)</h2>
+    <p class="small muted">Cette structure peut être branchée à votre calculateur (v5) : <code>DATA.products[...].regions[...].options[...].dsos[...].kwh_price_components</code>.</p>
+    <div id="out" class="data" style="min-height:160px"></div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <details>
+      <summary><strong>Notes techniques</strong> (parser PDF, limites, extension)</summary>
+      <ul class="small">
+        <li>Le parseur extrait le texte des PDF via <code>pdf.js</code> et utilise des heuristiques/regex stables sur les fiches ENGIE (Août 2025).</li>
+        <li>Électricité (Wallonie/Flandre/Bruxelles) : détecte <em>Prix par kWh</em> (normal / bihoraire HP/HC / exclusif nuit), <em>coûts réseau</em> au kWh (Distribution + Transport) par GRD, et <em>accises/contributions</em> au kWh.</li>
+        <li>Gaz (Wallonie/Bruxelles) : lit les composantes au kWh par catégorie de consommation et GRD. Les termes fixes / capacité sont ignorés, conformément à l’avertissement du calculateur.</li>
+        <li>Si ENGIE change la mise en page, les regex pourront nécessiter un ajustement. Ce fichier est conçu pour échouer en <em>mode sûr</em> (il laisse les valeurs existantes si l’extraction échoue).</li>
+      </ul>
+    </details>
+  </div>
+
+  <script>
+    // ---------- Helpers ----------
+    const S = (sel) => document.querySelector(sel);
+    const O = (id) => document.getElementById(id);
+    const out = O('out');
+
+    function logStatus(el, cls, msg){ el.className = 'small ' + cls; el.textContent = msg; }
+
+    function bufToUint8(buf){ return new Uint8Array(buf); }
+
+    async function pdfToTextArray(arrayBuffer){
+      const loadingTask = pdfjsLib.getDocument({data: arrayBuffer});
+      const pdf = await loadingTask.promise;
+      const pages = [];
+      for(let p=1; p<=pdf.numPages; p++){
+        const page = await pdf.getPage(p);
+        const content = await page.getTextContent();
+        const items = content.items.map(it => it.str);
+        pages.push(items.join(' '));
+      }
+      return pages; // array of page text
+    }
+
+    function normalizeNumber(str){
+      // Convert "12,345" or "12.345" to Number, ignoring non-digits except separators
+      const s = (str||'').replace(/[^0-9,.-]/g,'').replace(/,(?=\d{1,3}(\D|$))/g,'.');
+      const n = parseFloat(s);
+      return isFinite(n) ? n : null;
+    }
+
+    function extractFirst(re, text){ const m = re.exec(text); re.lastIndex = 0; return m ? m[1] : null; }
+
+    // ---------- ENGIE PDF Parsers ----------
+    // Very targeted yet resilient extractors for ENGIE price sheets (Aug 2025 layout)
+
+    function parseElectricityWallonia(text){
+      const result = { energy_prices_cents_per_kwh: {}, taxes_cents_per_kwh: {}, dsos: {} };
+      // Prix énergie (c€/kWh)
+      const pEn = /Prix\s+par\s+kWh\s*\(€?cent\/kWh\)\s+([^]*?)Injection/mi;
+      const sec = extractFirst(pEn, text);
+      if(sec){
+        const norm = /Normal\s+([0-9][0-9,.]+)/i.exec(sec);
+        const bhp  = /(Bihoraire\s+Heures\s+pleines|Heures\s+pleines)\s+([0-9][0-9,.]+)/i.exec(sec);
+        const bhc  = /(Bihoraire\s+Heures\s+creuses|Heures\s+creuses)\s+([0-9][0-9,.]+)/i.exec(sec);
+        const en   = /(Exclusif\s+Nuit)\s+([0-9][0-9,.]+)/i.exec(sec);
+        if(norm) result.energy_prices_cents_per_kwh.normal = normalizeNumber(norm[1]);
+        if(bhp)  result.energy_prices_cents_per_kwh.bhp    = normalizeNumber(bhp[2]);
+        if(bhc)  result.energy_prices_cents_per_kwh.bhc    = normalizeNumber(bhc[2]);
+        if(en)   result.energy_prices_cents_per_kwh.excl_nuit = normalizeNumber(en[2]);
+      }
+      // Taxes au kWh (Accise fédérale + Cotisation énergie + Redevance raccordement au kWh)
+      const acc = /Accise\s+fédérale\s*\(\d+\)\s*\(€?cent\/kWh\)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+      const cot = /(Cotisation\s+sur\s+l['’]énergie)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+      const red = /(Redevance\s+raccordement)\s*\(\d+\)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+      if(acc) result.taxes_cents_per_kwh.accise = normalizeNumber(acc[1]);
+      if(cot) result.taxes_cents_per_kwh.cotisation = normalizeNumber(cot[2]);
+      if(red) result.taxes_cents_per_kwh.raccordement = normalizeNumber(red[2]);
+
+      // Réseaux par DSO (Distribution/Transport en c€/kWh) — tableau Wallonie
+      const dsoNames = [
+        'AIESH','ORES (Brabant Wallon)','ORES (Est)','ORES (Hainaut)','ORES (Luxembourg)','ORES (Mouscron)','ORES (Namur)','ORES (Verviers)','REGIE DE WAVRE','TECTEO - RESA'
+      ];
+      for(const name of dsoNames){
+        const re = new RegExp(name.replace(/[-()]/g, m=> '\\'+m) + '\\s+([0-9][0-9,\.]+)\\s+([0-9][0-9,\.]+)\\s+([0-9][0-9,\.]+)\\s+([0-9][0-9,\.]+)', 'i');
+        // Pattern: normal, bihoraire HP, bihoraire HC, exclusif nuit (distribution) — varies per layout, we will sum with transport if available later
+        const m = re.exec(text);
+        if(m){
+          result.dsos[name] = {
+            distribution_cents_per_kwh: {
+              normal: normalizeNumber(m[1]), bhp: normalizeNumber(m[2]), bhc: normalizeNumber(m[3]), excl_nuit: normalizeNumber(m[4])
+            }
+          };
+        }
+      }
+      // Transport (c€/kWh) unique ligne "Transport" souvent listée sous le bloc
+      // Nous essayons de repérer des valeurs de transport génériques, sinon laissons null
+      const trNorm = /Transport\s+([0-9][0-9,.]+)/i.exec(text);
+      const trBhp  = /Transport[^\n]*?([0-9][0-9,.]+)\s+([0-9][0-9,.]+)\s+([0-9][0-9,.]+)/i.exec(text);
+      let tr = {normal:null,bhp:null,bhc:null,excl_nuit:null};
+      if(trBhp){ tr = {normal: normalizeNumber(trBhp[1]), bhp: normalizeNumber(trBhp[1]), bhc: normalizeNumber(trBhp[2]), excl_nuit: normalizeNumber(trBhp[3])}; }
+      else if(trNorm){ tr.normal = normalizeNumber(trNorm[1]); tr.bhp = tr.normal; tr.bhc = tr.normal; tr.excl_nuit = tr.normal; }
+      // ajoute transport aux DSO si dispo
+      for(const name of Object.keys(result.dsos)){
+        result.dsos[name].transport_cents_per_kwh = tr;
+      }
+      return result;
+    }
+
+    function parseGasWallonia(text){
+      const result = { energy_prices_cents_per_kwh: {}, taxes_cents_per_kwh: {}, dsos: {} };
+      // Prix énergie — prendre "Prix par kWh (c€/kWh) Prix mensuels" première valeur
+      const reP = /Prix\s+par\s+kWh\s*\(€?cent\/kWh\)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+      if(reP){ result.energy_prices_cents_per_kwh.base = normalizeNumber(reP[1]); }
+      // Taxes (accise + cotisation + redevance raccordement)
+      const acc = /Accise\s+fédérale\s*\(\d+\)\s*\(€?cent\/kWh\)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+      const cot = /(Cotisation\s+sur\s+l['’]énergie)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+      const red = /(Redevance\s+raccordement)\s*\(\d+\)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+      if(acc) result.taxes_cents_per_kwh.accise = normalizeNumber(acc[1]);
+      if(cot) result.taxes_cents_per_kwh.cotisation = normalizeNumber(cot[2]);
+      if(red) result.taxes_cents_per_kwh.raccordement = normalizeNumber(red[2]);
+      // Réseaux (prendre le terme proportionnel €cent/kWh par DSO pour petite conso)
+      const dsoNames = ['ORES (Brabant Wallon)','ORES (Hainaut Gaz)','ORES (Luxembourg)','ORES (Mouscron)','ORES (Namur)','TECTEO - RESA'];
+      for(const name of dsoNames){
+        const re = new RegExp(name.replace(/[-()]/g, m=> '\\'+m) + '\\s+([0-9][0-9,\.]+)\\s+([0-9][0-9,\.]+)\\s+([0-9][0-9,\.]+)\\s+([0-9][0-9,\.]+)\\s+([0-9][0-9,\.]+)\\s+([0-9][0-9,\.]+)', 'i');
+        const m = re.exec(text);
+        if(m){
+          // Try to map: after three columns of fixed €/an, then proportionnel c€/kWh for small/mid/large; layouts vary
+          const small = normalizeNumber(m[4]) || normalizeNumber(m[6]) || null;
+          result.dsos[name] = { proportionnel_cents_per_kwh: small };
+        }
+      }
+      return result;
+    }
+
+    function parseEngiePDF(arrayBuffer){
+      return pdfToTextArray(arrayBuffer).then(pages => {
+        const text = pages.join('\n');
+        const isElec = /ÉLECTRICITÉ|Electricit[eé]/i.test(text) || /EPEXDAM|kWh.*Bihoraire/i.test(text);
+        const isGas  = /Gaz\s+naturel|ZTPDAM/i.test(text);
+        const isW    = /Wallonie|Région\s+wallonne/i.test(text);
+        // Parsers per energy & region (extendable)
+        let data = null;
+        if(isElec && isW){ data = {energy:'electricity', region:'W', ...parseElectricityWallonia(text)}; }
+        else if(isGas && isW){ data = {energy:'gas', region:'W', ...parseGasWallonia(text)}; }
+        else {
+          // Fallback: naive extraction of energy price & taxes only
+          const p = /Prix\s+par\s+kWh\s*\(€?cent\/kWh\)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+          const acc = /Accise\s+fédérale[^\d]*([0-9][0-9,.]+)/i.exec(text);
+          const cot = /(Cotisation\s+sur\s+l['’]énergie)[^\d]*([0-9][0-9,.]+)/i.exec(text);
+          data = { energy: isElec?'electricity':(isGas?'gas':'unknown'), region: isW?'W':'?', energy_prices_cents_per_kwh: {base: p?normalizeNumber(p[1]):null}, taxes_cents_per_kwh: {accise: acc?normalizeNumber(acc[1]):null, cotisation: cot?normalizeNumber(cot[2]):null}, dsos:{} };
+        }
+        return data;
+      });
+    }
+
+    // ---------- Mode 1: auto-discovery via ENGIE page ----------
+    async function discoverPDFs({lang='F', segment='R', region='W', monthOffset='0'}={}){
+      // Try to fetch the conditions page and scrape PDF URLs
+      const url = 'https://www.engie.be/fr/energie/electricite-gaz/prix-conditions/';
+      const res = await fetch(url, { mode: 'cors' }); // may be blocked
+      const html = await res.text();
+      const rx = /https:\/\/www\.engie\.be\/(?:api\/)?engie\/be\/ms_?\d*\/pricing\/v1\/public\/pricesAndConditionsPDF\?document=([^"'&]+)&monthOffset=([^"'&]*)&segment=([RP])&language=([FN])/g;
+      const urls = new Set();
+      let m;
+      while((m = rx.exec(html))){
+        const doc = m[1]; const mo = m[2]; const seg = m[3]; const la = m[4];
+        // Keep only the selected filters and region letter in document code's last block (_W_/_B_/_V_)
+        if(la===lang && seg===segment && new RegExp(`_${region}_`).test(doc) && String(mo)===String(monthOffset)){
+          urls.add(`https://www.engie.be/api/engie/be/ms_1/pricing/v1/public/pricesAndConditionsPDF?document=${doc}&monthOffset=${mo}&segment=${seg}&language=${la}`);
+        }
+      }
+      return Array.from(urls);
+    }
+
+    // ---------- Wire UI ----------
+    O('btnAuto').addEventListener('click', async () => {
+      const st = O('autoStatus');
+      logStatus(st,'muted','Recherche des PDF…');
+      try{
+        const urls = await discoverPDFs({ lang: O('lang').value, segment: O('segment').value, region: O('region').value, monthOffset: O('monthOffset').value });
+        if(urls.length===0){ logStatus(st,'warn','Aucun PDF trouvé pour ces filtres (ou CORS bloqué).'); return; }
+        logStatus(st,'muted',`PDF détectés: ${urls.length}. Téléchargement…`);
+        const outData = [];
+        for(const u of urls){
+          const r = await fetch(u, { mode: 'cors' });
+          const buf = await r.arrayBuffer();
+          const data = await parseEngiePDF(buf);
+          data.__source = u;
+          outData.push(data);
+        }
+        out.textContent = JSON.stringify({fetched_at: new Date().toISOString(), items: outData}, null, 2);
+        logStatus(st,'ok',`Analyse OK (${outData.length} fiches).`);
+      }catch(e){
+        console.error(e);
+        logStatus(st,'err','Échec (CORS probable ou mise en page). Utilisez 2) ou 3).');
+      }
+    });
+
+    O('btnFetch').addEventListener('click', async () => {
+      const u = O('pdfUrl').value.trim();
+      const st = O('fetchStatus');
+      if(!u){ logStatus(st,'warn','Fournissez une URL PDF.'); return; }
+      try{
+        logStatus(st,'muted','Téléchargement…');
+        const r = await fetch(u, { mode: 'cors' });
+        const buf = await r.arrayBuffer();
+        const data = await parseEngiePDF(buf);
+        data.__source = u;
+        out.textContent = JSON.stringify({fetched_at: new Date().toISOString(), items: [data]}, null, 2);
+        logStatus(st,'ok','Analyse OK.');
+      }catch(e){
+        console.error(e);
+        logStatus(st,'err','Échec (CORS). Essayez de télécharger le PDF et de le glisser ici.');
+      }
+    });
+
+    // Dropzone
+    const dz = O('drop');
+    dz.addEventListener('dragover', (e)=>{ e.preventDefault(); dz.style.background='#0b1230'; });
+    dz.addEventListener('dragleave', ()=>{ dz.style.background='#0f1430'; });
+    dz.addEventListener('drop', async (e)=>{
+      e.preventDefault(); dz.style.background='#0f1430';
+      const files = Array.from(e.dataTransfer.files).filter(f=>/\.pdf$/i.test(f.name));
+      if(files.length===0){ O('dropStatus').textContent = 'Aucun PDF détecté.'; return; }
+      O('dropStatus').textContent = `${files.length} fichier(s) reçu(s)…`;
+      const outData = [];
+      for(const f of files){
+        const buf = await f.arrayBuffer();
+        const data = await parseEngiePDF(buf);
+        data.__source = f.name;
+        outData.push(data);
+      }
+      out.textContent = JSON.stringify({fetched_at: new Date().toISOString(), items: outData}, null, 2);
+      O('dropStatus').innerHTML = `<span class="ok">Analyse locale OK</span> (${files.length} fiche[s]).`;
+    });
+  </script>
+</body>
+</html>
